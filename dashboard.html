@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="Dashboard"/>
+<meta name="theme-color" content="#080808"/>
+<title>My Dashboard</title>
+<link rel="manifest" id="manifest-placeholder"/>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;}
+  body{background:#080808;color:#e8e8e8;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;min-height:100vh;overscroll-behavior:none;}
+  input,select,button{font-family:inherit;}
+  input[type=date],input[type=time]{color-scheme:dark;}
+  ::-webkit-scrollbar{width:3px;} ::-webkit-scrollbar-thumb{background:#2a2a2a;border-radius:99px;}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.4}}
+  @keyframes slideUp{from{transform:translateY(100%);opacity:0}to{transform:translateY(0);opacity:1}}
+  @keyframes fadeIn{from{opacity:0}to{opacity:1}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script type="text/babel">
+const {useState, useEffect, useRef} = React;
+
+// ── Storage (localStorage) ──
+const DB = {
+  get: (key) => { try { const v=localStorage.getItem(key); return v?JSON.parse(v):null; } catch{return null;} },
+  set: (key, val) => { try { localStorage.setItem(key,JSON.stringify(val)); } catch{} },
+};
+
+// ── Design tokens ──
+const C = {
+  bg:"#080808", surface:"#111111", surface2:"#161616",
+  border:"#1e1e1e", border2:"#2a2a2a",
+  red:"#8b1a1a", redBright:"#c0392b", redGlow:"#2a0808",
+  text:"#e8e8e8", muted:"#555555", faint:"#2e2e2e",
+  green:"#2ecc71", yellow:"#e0a020",
+};
+const EVT_COLORS = {red:C.red, green:C.green, yellow:C.yellow};
+const MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+const MONTHS_S = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const DAYS_S = ["Su","Mo","Tu","We","Th","Fr","Sa"];
+const DAY_NAMES = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const CATS = ["Housing","Food","Transport","Health","Entertainment","Shopping","Utilities","Other"];
+const TODAY = new Date();
+
+const cn = (...a) => a.filter(Boolean).join(" ");
+
+// ── Primitives ──
+const Card = ({children, style={}}) => (
+  <div style={{background:C.surface,border:`1px solid ${C.border}`,borderRadius:14,...style}}>{children}</div>
+);
+const CH = ({children}) => <div style={{padding:"18px 18px 0"}}>{children}</div>;
+const CC = ({children, style={}}) => <div style={{padding:"12px 18px 18px",...style}}>{children}</div>;
+const Label = ({children}) => (
+  <p style={{fontSize:10,color:C.muted,letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:10,fontWeight:600}}>{children}</p>
+);
+const Sep = () => <div style={{height:1,background:C.border,margin:"12px 0"}}/>;
+const Progress = ({value, color=C.red}) => (
+  <div style={{height:3,background:C.border,borderRadius:99,overflow:"hidden"}}>
+    <div style={{height:"100%",width:`${Math.min(100,Math.max(0,value))}%`,background:color,borderRadius:99,transition:"width 0.7s cubic-bezier(0.4,0,0.2,1)"}}/>
+  </div>
+);
+
+const Inp = ({style={}, ...p}) => {
+  const ref = useRef();
+  return <input ref={ref} style={{height:42,width:"100%",background:C.surface2,border:`1px solid ${C.border2}`,borderRadius:10,padding:"0 14px",color:C.text,fontSize:14,outline:"none",boxSizing:"border-box",...style}}
+    onFocus={e=>{e.target.style.borderColor=C.red;}} onBlur={e=>{e.target.style.borderColor=C.border2;}} {...p}/>;
+};
+
+const Sel = ({children, style={}, ...p}) => (
+  <select style={{height:42,width:"100%",background:C.surface2,border:`1px solid ${C.border2}`,borderRadius:10,padding:"0 14px",color:C.text,fontSize:14,outline:"none",cursor:"pointer",...style}} {...p}>{children}</select>
+);
+
+const Btn = ({children, variant="primary", style={}, ...p}) => {
+  const base={border:"none",cursor:"pointer",fontWeight:600,transition:"all 0.15s",letterSpacing:"0.03em",display:"inline-flex",alignItems:"center",justifyContent:"center",gap:6};
+  const v={
+    primary:{background:C.red,color:"#fff",borderRadius:10,height:42,padding:"0 18px",fontSize:14},
+    outline:{background:"transparent",border:`1px solid ${C.border2}`,color:C.muted,borderRadius:10,height:42,padding:"0 18px",fontSize:14},
+    ghost:{background:"transparent",color:C.muted,borderRadius:8,height:36,padding:"0 10px",fontSize:13},
+    danger:{background:"#2a0808",border:`1px solid #4a1010`,color:C.redBright,borderRadius:10,height:42,padding:"0 18px",fontSize:14},
+    icon:{background:"transparent",color:C.muted,width:34,height:34,padding:0,borderRadius:8,fontSize:15},
+  };
+  return <button style={{...base,...v[variant],...style}} {...p}>{children}</button>;
+};
+
+// ── Modal ──
+const Modal = ({open, onClose, title, children}) => {
+  if(!open) return null;
+  return (
+    <div style={{position:"fixed",inset:0,zIndex:200,display:"flex",alignItems:"flex-end",justifyContent:"center"}} onClick={onClose}>
+      <div style={{position:"absolute",inset:0,background:"rgba(0,0,0,0.75)",backdropFilter:"blur(6px)",animation:"fadeIn 0.2s ease"}}/>
+      <div onClick={e=>e.stopPropagation()}
+        style={{position:"relative",width:"100%",maxWidth:500,background:C.surface,borderRadius:"20px 20px 0 0",border:`1px solid ${C.border}`,padding:"20px 20px calc(20px + env(safe-area-inset-bottom))",zIndex:1,maxHeight:"90vh",overflowY:"auto",animation:"slideUp 0.3s cubic-bezier(0.4,0,0.2,1)"}}>
+        {/* drag handle */}
+        <div style={{width:36,height:4,background:C.border2,borderRadius:99,margin:"-6px auto 16px"}}/>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}>
+          <p style={{fontSize:15,fontWeight:700,color:C.text}}>{title}</p>
+          <Btn variant="icon" onClick={onClose} style={{fontSize:20,color:C.muted}}>×</Btn>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+};
+
+// ══════════════════════════════════════════
+// FINANCE
+// ══════════════════════════════════════════
+function FinanceApp() {
+  const [txs, setTxs] = useState(()=>DB.get("finance_txs")||[]);
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({name:"",amount:"",type:"expense",category:"Other",date:TODAY.toISOString().slice(0,10)});
+  const [filter, setFilter] = useState("all");
+  const [confirmDel, setConfirmDel] = useState(null);
+
+  const save = (t) => { setTxs(t); DB.set("finance_txs",t); };
+
+  const openAdd = () => {
+    setForm({name:"",amount:"",type:"expense",category:"Other",date:TODAY.toISOString().slice(0,10)});
+    setModal("add");
+  };
+  const openEdit = (tx) => { setForm({...tx,amount:String(tx.amount)}); setModal(tx); };
+
+  const submit = () => {
+    const amt=parseFloat(form.amount);
+    if(!form.name.trim()||isNaN(amt)||amt<=0) return;
+    if(modal==="add") save([{id:Date.now(),name:form.name.trim(),amount:amt,type:form.type,category:form.category,date:form.date},...txs]);
+    else save(txs.map(t=>t.id===modal.id?{...t,...form,amount:parseFloat(form.amount)}:t));
+    setModal(null);
+  };
+
+  const del = (id) => { save(txs.filter(t=>t.id!==id)); setConfirmDel(null); };
+
+  const income = txs.filter(t=>t.type==="income").reduce((s,t)=>s+t.amount,0);
+  const expense = txs.filter(t=>t.type==="expense").reduce((s,t)=>s+t.amount,0);
+  const balance = income-expense;
+
+  const cats={};
+  txs.filter(t=>t.type==="expense").forEach(t=>{cats[t.category]=(cats[t.category]||0)+t.amount;});
+  const topCats=Object.entries(cats).sort((a,b)=>b[1]-a[1]).slice(0,4);
+  const filtered = filter==="all"?txs:txs.filter(t=>t.type===filter);
+
+  const F = (v) => setForm(f=>({...f,...v}));
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      {/* Hero */}
+      <Card>
+        <CC style={{paddingTop:18}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:18}}>
+            <div>
+              <Label>Net Balance</Label>
+              <p style={{fontSize:40,fontWeight:800,color:balance>=0?C.text:C.redBright,letterSpacing:"-1.5px",lineHeight:1}}>{balance<0?"-":""}${Math.abs(balance).toLocaleString()}</p>
+            </div>
+            <Btn onClick={openAdd}>+ Add</Btn>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            {[{l:"Income",v:`+$${income.toLocaleString()}`,c:C.green},{l:"Expenses",v:`-$${expense.toLocaleString()}`,c:C.redBright}].map(s=>(
+              <div key={s.l} style={{background:C.surface2,border:`1px solid ${C.border}`,borderRadius:10,padding:"12px 14px"}}>
+                <p style={{fontSize:10,color:C.muted,marginBottom:4,letterSpacing:"0.1em",textTransform:"uppercase"}}>{s.l}</p>
+                <p style={{fontSize:20,fontWeight:700,color:s.c}}>{s.v}</p>
+              </div>
+            ))}
+          </div>
+        </CC>
+      </Card>
+
+      {/* Breakdown */}
+      {topCats.length>0&&(
+        <Card>
+          <CH><Label>Spending Breakdown</Label></CH>
+          <CC>
+            {topCats.map(([cat,amt])=>{
+              const pct=expense?Math.round((amt/expense)*100):0;
+              return (
+                <div key={cat} style={{marginBottom:14}}>
+                  <div style={{display:"flex",justifyContent:"space-between",marginBottom:6}}>
+                    <span style={{fontSize:13,color:"#bbb"}}>{cat}</span>
+                    <span style={{fontSize:11,color:C.muted}}>${amt.toLocaleString()} · {pct}%</span>
+                  </div>
+                  <Progress value={pct} color={pct>55?C.redBright:pct>30?C.yellow:C.red}/>
+                </div>
+              );
+            })}
+          </CC>
+        </Card>
+      )}
+
+      {/* Transactions */}
+      <Card>
+        <CH>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <Label>Transactions</Label>
+            <div style={{display:"flex",gap:4}}>
+              {["all","income","expense"].map(f=>(
+                <button key={f} onClick={()=>setFilter(f)}
+                  style={{fontSize:10,padding:"4px 10px",borderRadius:99,border:"none",cursor:"pointer",background:filter===f?C.red:"transparent",color:filter===f?"#fff":C.muted,fontWeight:600,letterSpacing:"0.05em",textTransform:"capitalize",transition:"all 0.15s"}}>
+                  {f}
+                </button>
+              ))}
+            </div>
+          </div>
+        </CH>
+        <CC>
+          {filtered.length===0
+            ? <p style={{fontSize:13,color:C.faint,textAlign:"center",padding:"24px 0"}}>No transactions yet. Tap <strong style={{color:C.red}}>+ Add</strong> to get started.</p>
+            : filtered.map((tx,i)=>(
+              <div key={tx.id} style={{display:"flex",alignItems:"center",gap:10,padding:"12px 0",borderBottom:i<filtered.length-1?`1px solid ${C.border}`:"none"}}>
+                <div style={{flex:1,minWidth:0}}>
+                  <p style={{fontSize:14,color:C.text,fontWeight:500,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{tx.name}</p>
+                  <p style={{fontSize:11,color:C.muted,marginTop:3}}>{tx.category} · {tx.date}</p>
+                </div>
+                <p style={{fontSize:15,fontWeight:700,color:tx.type==="income"?C.green:C.redBright,flexShrink:0}}>{tx.type==="income"?"+":"-"}${tx.amount.toLocaleString()}</p>
+                <div style={{display:"flex",gap:2,flexShrink:0}}>
+                  <Btn variant="icon" onClick={()=>openEdit(tx)}>✏️</Btn>
+                  <Btn variant="icon" onClick={()=>setConfirmDel(tx.id)}>🗑️</Btn>
+                </div>
+              </div>
+            ))
+          }
+        </CC>
+      </Card>
+
+      {/* Add/Edit Modal */}
+      <Modal open={!!modal} onClose={()=>setModal(null)} title={modal==="add"?"Add Transaction":"Edit Transaction"}>
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div><Label>Description</Label><Inp value={form.name} onChange={e=>F({name:e.target.value})} placeholder="e.g. Salary, Rent, Coffee"/></div>
+          <div><Label>Amount ($)</Label><Inp type="number" inputMode="decimal" value={form.amount} onChange={e=>F({amount:e.target.value})} placeholder="0.00"/></div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            <div><Label>Type</Label>
+              <Sel value={form.type} onChange={e=>F({type:e.target.value})}>
+                <option value="income">Income</option>
+                <option value="expense">Expense</option>
+              </Sel>
+            </div>
+            <div><Label>Category</Label>
+              <Sel value={form.category} onChange={e=>F({category:e.target.value})}>
+                {CATS.map(c=><option key={c}>{c}</option>)}
+              </Sel>
+            </div>
+          </div>
+          <div><Label>Date</Label><Inp type="date" value={form.date} onChange={e=>F({date:e.target.value})}/></div>
+          <div style={{display:"flex",gap:8,marginTop:4}}>
+            <Btn variant="outline" onClick={()=>setModal(null)} style={{flex:1}}>Cancel</Btn>
+            <Btn onClick={submit} style={{flex:2}}>{modal==="add"?"Add Transaction":"Save Changes"}</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!confirmDel} onClose={()=>setConfirmDel(null)} title="Delete Transaction?">
+        <p style={{fontSize:13,color:C.muted,marginBottom:18}}>This cannot be undone.</p>
+        <div style={{display:"flex",gap:8}}>
+          <Btn variant="outline" onClick={()=>setConfirmDel(null)} style={{flex:1}}>Cancel</Btn>
+          <Btn variant="danger" onClick={()=>del(confirmDel)} style={{flex:1}}>Delete</Btn>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════
+// HABITS
+// ══════════════════════════════════════════
+function HabitsApp() {
+  const [habits, setHabits] = useState(()=>DB.get("habits_data")||[]);
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({name:"",freq:"daily",goal:""});
+  const [confirmDel, setConfirmDel] = useState(null);
+  const todayKey = TODAY.toISOString().slice(0,10);
+
+  const save = (h) => { setHabits(h); DB.set("habits_data",h); };
+
+  const openAdd = () => { setForm({name:"",freq:"daily",goal:""}); setModal("add"); };
+  const openEdit = (h) => { setForm({name:h.name,freq:h.freq||"daily",goal:h.goal||""}); setModal(h); };
+
+  const submit = () => {
+    if(!form.name.trim()) return;
+    if(modal==="add") save([...habits,{id:Date.now(),name:form.name.trim(),freq:form.freq,goal:form.goal,streak:0,history:{},createdAt:todayKey}]);
+    else save(habits.map(h=>h.id===modal.id?{...h,...form}:h));
+    setModal(null);
+  };
+
+  const toggle = (id) => {
+    save(habits.map(h=>{
+      if(h.id!==id) return h;
+      const hist={...h.history};
+      hist[todayKey]=!hist[todayKey];
+      let streak=0,d=new Date(TODAY);
+      while(true){const k=d.toISOString().slice(0,10);if(!hist[k])break;streak++;d.setDate(d.getDate()-1);}
+      return {...h,history:hist,streak};
+    }));
+    // persist inside save above
+    const updated = habits.map(h=>{
+      if(h.id!==id) return h;
+      const hist={...h.history};
+      hist[todayKey]=!hist[todayKey];
+      let streak=0,d=new Date(TODAY);
+      while(true){const k=d.toISOString().slice(0,10);if(!hist[k])break;streak++;d.setDate(d.getDate()-1);}
+      return {...h,history:hist,streak};
+    });
+    DB.set("habits_data",updated);
+  };
+
+  const del = (id) => { save(habits.filter(h=>h.id!==id)); setConfirmDel(null); };
+  const done = habits.filter(h=>h.history?.[todayKey]).length;
+  const pct = habits.length?Math.round((done/habits.length)*100):0;
+  const last7 = Array.from({length:7},(_,i)=>{const d=new Date(TODAY);d.setDate(d.getDate()-6+i);return d.toISOString().slice(0,10);});
+  const F = (v) => setForm(f=>({...f,...v}));
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <Card>
+        <CC style={{paddingTop:18}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:16}}>
+            <div>
+              <Label>Today's Progress</Label>
+              <p style={{fontSize:40,fontWeight:800,color:C.text,letterSpacing:"-1.5px",lineHeight:1}}>{pct}<span style={{fontSize:22,color:C.muted}}>%</span></p>
+              <p style={{fontSize:12,color:C.muted,marginTop:4}}>{done} of {habits.length} habits done</p>
+            </div>
+            <Btn onClick={openAdd}>+ Add</Btn>
+          </div>
+          <Progress value={pct} color={pct===100?C.green:C.red}/>
+        </CC>
+      </Card>
+
+      <Card>
+        <CC style={{paddingTop:14}}>
+          {habits.length===0
+            ? <p style={{fontSize:13,color:C.faint,textAlign:"center",padding:"24px 0"}}>No habits yet. Tap <strong style={{color:C.red}}>+ Add</strong> to build your routine.</p>
+            : habits.map(h=>{
+                const isDone=!!h.history?.[todayKey];
+                return (
+                  <div key={h.id} style={{marginBottom:8,borderRadius:12,background:isDone?"#160808":C.surface2,border:`1px solid ${isDone?"#3a1010":C.border}`,padding:"12px 14px",transition:"all 0.2s"}}>
+                    <div style={{display:"flex",alignItems:"center",gap:12}}>
+                      <button onClick={()=>toggle(h.id)}
+                        style={{width:24,height:24,borderRadius:7,border:`2px solid ${isDone?C.red:"#333"}`,background:isDone?C.red:"transparent",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer",flexShrink:0,transition:"all 0.15s"}}>
+                        {isDone&&<svg width="12" height="10" viewBox="0 0 12 10" fill="none"><path d="M1 5L4.5 8.5L11 1" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+                      </button>
+                      <div style={{flex:1,minWidth:0}}>
+                        <p style={{fontSize:14,color:isDone?"#555":C.text,fontWeight:500,textDecoration:isDone?"line-through":"none"}}>{h.name}</p>
+                        <p style={{fontSize:11,color:C.muted,marginTop:2}}>{h.streak}d streak · {h.freq}</p>
+                      </div>
+                      <div style={{display:"flex",gap:3,flexShrink:0}}>
+                        {last7.map(k=><div key={k} style={{width:6,height:6,borderRadius:"50%",background:h.history?.[k]?C.red:C.border,transition:"background 0.2s"}}/>)}
+                      </div>
+                      <div style={{display:"flex",gap:2}}>
+                        <Btn variant="icon" onClick={()=>openEdit(h)}>✏️</Btn>
+                        <Btn variant="icon" onClick={()=>setConfirmDel(h.id)}>🗑️</Btn>
+                      </div>
+                    </div>
+                    {h.goal&&<p style={{fontSize:11,color:"#444",marginTop:8,marginLeft:36}}>🎯 {h.goal}</p>}
+                  </div>
+                );
+              })
+          }
+        </CC>
+      </Card>
+
+      <Modal open={!!modal} onClose={()=>setModal(null)} title={modal==="add"?"New Habit":"Edit Habit"}>
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div><Label>Habit Name</Label><Inp value={form.name} onChange={e=>F({name:e.target.value})} placeholder="e.g. Morning workout"/></div>
+          <div><Label>Frequency</Label>
+            <Sel value={form.freq} onChange={e=>F({freq:e.target.value})}>
+              <option value="daily">Daily</option>
+              <option value="weekdays">Weekdays</option>
+              <option value="weekly">Weekly</option>
+            </Sel>
+          </div>
+          <div><Label>Goal (optional)</Label><Inp value={form.goal} onChange={e=>F({goal:e.target.value})} placeholder="e.g. Run 5km by June"/></div>
+          <div style={{display:"flex",gap:8,marginTop:4}}>
+            <Btn variant="outline" onClick={()=>setModal(null)} style={{flex:1}}>Cancel</Btn>
+            <Btn onClick={submit} style={{flex:2}}>{modal==="add"?"Add Habit":"Save Changes"}</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!confirmDel} onClose={()=>setConfirmDel(null)} title="Delete Habit?">
+        <p style={{fontSize:13,color:C.muted,marginBottom:18}}>All history will be lost.</p>
+        <div style={{display:"flex",gap:8}}>
+          <Btn variant="outline" onClick={()=>setConfirmDel(null)} style={{flex:1}}>Cancel</Btn>
+          <Btn variant="danger" onClick={()=>del(confirmDel)} style={{flex:1}}>Delete</Btn>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════
+// CALENDAR
+// ══════════════════════════════════════════
+function CalendarApp() {
+  const [events, setEvents] = useState(()=>DB.get("calendar_events")||[]);
+  const [calYear, setCalYear] = useState(TODAY.getFullYear());
+  const [calMonth, setCalMonth] = useState(TODAY.getMonth());
+  const [selDay, setSelDay] = useState(TODAY.getDate());
+  const [modal, setModal] = useState(null);
+  const [form, setForm] = useState({name:"",time:"",note:"",color:"red",date:""});
+  const [confirmDel, setConfirmDel] = useState(null);
+
+  const save = (e) => { setEvents(e); DB.set("calendar_events",e); };
+
+  const changeMonth = dir => {
+    let m=calMonth+dir,y=calYear;
+    if(m>11){m=0;y++;} if(m<0){m=11;y--;}
+    setCalMonth(m); setCalYear(y);
+  };
+
+  const openAdd = () => {
+    const dateStr=`${calYear}-${String(calMonth+1).padStart(2,"0")}-${String(selDay).padStart(2,"0")}`;
+    setForm({name:"",time:"",note:"",color:"red",date:dateStr});
+    setModal("add");
+  };
+  const openEdit = (ev) => { setForm({...ev}); setModal(ev); };
+
+  const submit = () => {
+    if(!form.name.trim()) return;
+    if(modal==="add") save([...events,{id:Date.now(),...form,name:form.name.trim()}]);
+    else save(events.map(e=>e.id===modal.id?{...e,...form,name:form.name.trim()}:e));
+    setModal(null);
+  };
+
+  const del = (id) => { save(events.filter(e=>e.id!==id)); setConfirmDel(null); };
+
+  const firstDay=new Date(calYear,calMonth,1).getDay();
+  const daysInMonth=new Date(calYear,calMonth+1,0).getDate();
+  const daysInPrev=new Date(calYear,calMonth,0).getDate();
+  const total=firstDay+daysInMonth;
+  const rem=total%7===0?0:7-(total%7);
+
+  const dayEvents=(d)=>events.filter(e=>{const ed=new Date(e.date);return ed.getFullYear()===calYear&&ed.getMonth()===calMonth&&ed.getDate()===d;});
+  const selDateStr=`${calYear}-${String(calMonth+1).padStart(2,"0")}-${String(selDay).padStart(2,"0")}`;
+  const selEvents=events.filter(e=>e.date===selDateStr).sort((a,b)=>a.time.localeCompare(b.time));
+  const monthEvents=events.filter(e=>{const d=new Date(e.date);return d.getFullYear()===calYear&&d.getMonth()===calMonth;}).sort((a,b)=>new Date(a.date)-new Date(b.date));
+  const F=(v)=>setForm(f=>({...f,...v}));
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      <Card>
+        <CH>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+            <p style={{fontSize:16,fontWeight:700,color:C.text}}>{MONTHS[calMonth]} {calYear}</p>
+            <div style={{display:"flex",gap:4}}>
+              <Btn variant="icon" onClick={()=>changeMonth(-1)}>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M10 12L6 8L10 4" stroke={C.muted} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </Btn>
+              <Btn variant="icon" onClick={()=>changeMonth(1)}>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M6 4L10 8L6 12" stroke={C.muted} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
+              </Btn>
+            </div>
+          </div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",marginBottom:6}}>
+            {DAYS_S.map(d=><div key={d} style={{textAlign:"center",fontSize:10,color:C.faint,padding:"2px 0",fontWeight:600}}>{d}</div>)}
+          </div>
+        </CH>
+        <CC>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>
+            {Array.from({length:firstDay},(_,i)=>(
+              <div key={`p${i}`} style={{textAlign:"center",fontSize:12,color:"#2a2a2a",padding:"7px 0"}}>{daysInPrev-firstDay+i+1}</div>
+            ))}
+            {Array.from({length:daysInMonth},(_,i)=>{
+              const d=i+1;
+              const isToday=d===TODAY.getDate()&&calMonth===TODAY.getMonth()&&calYear===TODAY.getFullYear();
+              const isSel=d===selDay;
+              const evts=dayEvents(d);
+              return (
+                <button key={d} onClick={()=>setSelDay(d)}
+                  style={{position:"relative",textAlign:"center",fontSize:13,padding:"7px 0",borderRadius:9,border:"none",cursor:"pointer",fontWeight:isSel||isToday?700:400,
+                    background:isToday?C.red:isSel?C.surface2:"transparent",
+                    color:isToday?"#fff":isSel?C.text:C.muted,transition:"all 0.15s"}}>
+                  {d}
+                  {evts.length>0&&<span style={{position:"absolute",bottom:2,left:"50%",transform:"translateX(-50%)",width:4,height:4,borderRadius:"50%",background:isToday?"rgba(255,255,255,0.6)":EVT_COLORS[evts[0].color]||C.red}}/>}
+                </button>
+              );
+            })}
+            {Array.from({length:rem},(_,i)=>(
+              <div key={`n${i}`} style={{textAlign:"center",fontSize:12,color:"#2a2a2a",padding:"7px 0"}}>{i+1}</div>
+            ))}
+          </div>
+        </CC>
+      </Card>
+
+      {/* Selected day */}
+      <Card>
+        <CH>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+            <Label>{MONTHS_S[calMonth]} {selDay} — {selEvents.length} event{selEvents.length!==1?"s":""}</Label>
+            <Btn onClick={openAdd} style={{height:32,fontSize:12,padding:"0 12px"}}>+ Event</Btn>
+          </div>
+        </CH>
+        <CC>
+          {selEvents.length===0
+            ? <p style={{fontSize:13,color:C.faint,textAlign:"center",padding:"18px 0"}}>No events. Tap <strong style={{color:C.red}}>+ Event</strong> to add.</p>
+            : selEvents.map(ev=>(
+              <div key={ev.id} style={{display:"flex",alignItems:"center",gap:10,padding:"12px 12px",borderRadius:10,background:C.surface2,border:`1px solid ${C.border}`,marginBottom:8}}>
+                <div style={{width:3,alignSelf:"stretch",borderRadius:99,background:EVT_COLORS[ev.color]||C.red,flexShrink:0}}/>
+                <div style={{flex:1,minWidth:0}}>
+                  <p style={{fontSize:14,color:C.text,fontWeight:500}}>{ev.name}</p>
+                  {ev.time&&<p style={{fontSize:11,color:C.muted,marginTop:3}}>⏰ {ev.time}</p>}
+                  {ev.note&&<p style={{fontSize:11,color:"#444",marginTop:2}}>📝 {ev.note}</p>}
+                </div>
+                <Btn variant="icon" onClick={()=>openEdit(ev)}>✏️</Btn>
+                <Btn variant="icon" onClick={()=>setConfirmDel(ev.id)}>🗑️</Btn>
+              </div>
+            ))
+          }
+        </CC>
+      </Card>
+
+      {/* Month list */}
+      {monthEvents.length>0&&(
+        <Card>
+          <CH><Label>All Events — {MONTHS_S[calMonth]}</Label></CH>
+          <CC>
+            {monthEvents.map((ev,i)=>(
+              <div key={ev.id} style={{display:"flex",alignItems:"center",gap:12,padding:"10px 0",borderBottom:i<monthEvents.length-1?`1px solid ${C.border}`:"none"}}>
+                <div style={{width:30,height:30,borderRadius:8,background:C.redGlow,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+                  <span style={{fontSize:12,fontWeight:700,color:EVT_COLORS[ev.color]||C.red}}>{new Date(ev.date).getDate()}</span>
+                </div>
+                <div style={{flex:1}}>
+                  <p style={{fontSize:13,color:C.text,fontWeight:500}}>{ev.name}</p>
+                  <p style={{fontSize:11,color:C.muted,marginTop:2}}>{ev.time||"All day"}</p>
+                </div>
+              </div>
+            ))}
+          </CC>
+        </Card>
+      )}
+
+      <Modal open={!!modal} onClose={()=>setModal(null)} title={modal==="add"?"Add Event":"Edit Event"}>
+        <div style={{display:"flex",flexDirection:"column",gap:12}}>
+          <div><Label>Event Name</Label><Inp value={form.name} onChange={e=>F({name:e.target.value})} placeholder="e.g. Doctor appointment"/></div>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}>
+            <div><Label>Date</Label><Inp type="date" value={form.date} onChange={e=>F({date:e.target.value})}/></div>
+            <div><Label>Time</Label><Inp type="time" value={form.time} onChange={e=>F({time:e.target.value})}/></div>
+          </div>
+          <div><Label>Note (optional)</Label><Inp value={form.note} onChange={e=>F({note:e.target.value})} placeholder="Add a note..."/></div>
+          <div>
+            <Label>Color</Label>
+            <div style={{display:"flex",gap:10}}>
+              {Object.entries(EVT_COLORS).map(([k,v])=>(
+                <button key={k} onClick={()=>F({color:k})}
+                  style={{width:32,height:32,borderRadius:"50%",background:v,border:form.color===k?"3px solid #fff":"3px solid transparent",cursor:"pointer",transition:"border 0.15s"}}/>
+              ))}
+            </div>
+          </div>
+          <div style={{display:"flex",gap:8,marginTop:4}}>
+            <Btn variant="outline" onClick={()=>setModal(null)} style={{flex:1}}>Cancel</Btn>
+            <Btn onClick={submit} style={{flex:2}}>{modal==="add"?"Add Event":"Save Changes"}</Btn>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal open={!!confirmDel} onClose={()=>setConfirmDel(null)} title="Delete Event?">
+        <p style={{fontSize:13,color:C.muted,marginBottom:18}}>This cannot be undone.</p>
+        <div style={{display:"flex",gap:8}}>
+          <Btn variant="outline" onClick={()=>setConfirmDel(null)} style={{flex:1}}>Cancel</Btn>
+          <Btn variant="danger" onClick={()=>del(confirmDel)} style={{flex:1}}>Delete</Btn>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════
+// ROOT
+// ══════════════════════════════════════════
+const TABS = [
+  {id:"finance",  label:"Finance",  icon:"💰"},
+  {id:"habits",   label:"Habits",   icon:"🔥"},
+  {id:"calendar", label:"Calendar", icon:"📅"},
+];
+
+function App() {
+  const [tab, setTab] = useState("finance");
+  const todayLabel = `${DAY_NAMES[TODAY.getDay()]}, ${MONTHS[TODAY.getMonth()]} ${TODAY.getDate()}`;
+
+  return (
+    <div style={{minHeight:"100vh",background:C.bg,paddingBottom:"env(safe-area-inset-bottom)"}}>
+      {/* Sticky header */}
+      <div style={{position:"sticky",top:0,zIndex:50,background:"rgba(8,8,8,0.96)",backdropFilter:"blur(12px)",WebkitBackdropFilter:"blur(12px)",borderBottom:`1px solid ${C.border}`}}>
+        <div style={{maxWidth:500,margin:"0 auto",padding:"14px 16px 0 16px"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+            <div>
+              <p style={{fontSize:16,fontWeight:800,color:C.text,letterSpacing:"-0.3px"}}>My Dashboard</p>
+              <p style={{fontSize:11,color:C.muted,marginTop:1}}>{todayLabel}</p>
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:6}}>
+              <span style={{width:7,height:7,borderRadius:"50%",background:C.red,display:"inline-block",animation:"pulse 2s infinite"}}/>
+              <span style={{fontSize:11,color:C.muted}}>Saved locally</span>
+            </div>
+          </div>
+          {/* Tab bar */}
+          <div style={{display:"flex"}}>
+            {TABS.map(t=>(
+              <button key={t.id} onClick={()=>setTab(t.id)}
+                style={{flex:1,padding:"8px 0 10px",background:"transparent",border:"none",cursor:"pointer",fontSize:11,fontWeight:600,letterSpacing:"0.04em",color:tab===t.id?C.text:C.muted,transition:"color 0.15s",position:"relative"}}>
+                <span style={{marginRight:5}}>{t.icon}</span>{t.label}
+                {tab===t.id&&<span style={{position:"absolute",bottom:0,left:"50%",transform:"translateX(-50%)",width:28,height:2,background:C.red,borderRadius:99}}/>}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Page content */}
+      <div style={{maxWidth:500,margin:"0 auto",padding:"14px 14px 40px"}}>
+        {tab==="finance"  && <FinanceApp/>}
+        {tab==="habits"   && <HabitsApp/>}
+        {tab==="calendar" && <CalendarApp/>}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
